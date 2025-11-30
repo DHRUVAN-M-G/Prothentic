@@ -1,0 +1,218 @@
+
+{
+  "entities": {
+    "Admin": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Admin",
+      "type": "object",
+      "description": "Represents an administrator user within the Prothentic Scan application.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the Admin entity."
+        },
+        "username": {
+          "type": "string",
+          "description": "Username of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "description": "Email address of the administrator.",
+          "format": "email"
+        },
+        "firstName": {
+          "type": "string",
+          "description": "First name of the administrator."
+        },
+        "lastName": {
+          "type": "string",
+          "description": "Last name of the administrator."
+        }
+      },
+      "required": [
+        "id",
+        "username",
+        "email",
+        "firstName",
+        "lastName"
+      ]
+    },
+    "User": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "User",
+      "type": "object",
+      "description": "Represents a regular user within the Prothentic Scan application.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the User entity."
+        },
+        "username": {
+          "type": "string",
+          "description": "Username of the user."
+        },
+        "email": {
+          "type": "string",
+          "description": "Email address of the user.",
+          "format": "email"
+        },
+        "firstName": {
+          "type": "string",
+          "description": "First name of the user."
+        },
+        "lastName": {
+          "type": "string",
+          "description": "Last name of the user."
+        },
+        "photoURL": {
+            "type": "string",
+            "format": "uri",
+            "description": "URL of the user's profile picture."
+        },
+        "branch": {
+            "type": "string",
+            "description": "The user's academic branch."
+        },
+        "usn": {
+            "type": "string",
+            "description": "The user's university serial number."
+        },
+        "year": {
+            "type": "string",
+            "description": "The user's current year of study."
+        },
+        "skills": {
+            "type": "array",
+            "description": "A list of the user's skills.",
+            "items": {
+                "type": "string"
+            }
+        },
+        "badges": {
+            "type": "array",
+            "description": "A list of badges earned by the user.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "name": {"type": "string"},
+                    "icon": {"type": "string"},
+                    "color": {"type": "string"},
+                    "description": {"type": "string"}
+                },
+                "required": ["id", "name", "icon"]
+            }
+        },
+        "isNewUser": {
+            "type": "boolean",
+            "description": "Flag to indicate if a user is new, to trigger onboarding."
+        }
+      },
+      "required": [
+        "id",
+        "username",
+        "email",
+        "firstName",
+        "lastName"
+      ]
+    },
+    "OrganizationRequest": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Organization Request",
+      "type": "object",
+      "description": "Represents a user's request to join an organization.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the request."
+        },
+        "userId": {
+          "type": "string",
+          "description": "The ID of the user making the request."
+        },
+        "userName": {
+          "type": "string",
+          "description": "The name of the user making the request."
+        },
+        "userEmail": {
+          "type": "string",
+          "description": "The email of the user making the request."
+        },
+        "organizationId": {
+          "type": "string",
+          "description": "The ID of the organization the user wants to join."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "The status of the request."
+        },
+        "requestedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The timestamp when the request was made."
+        }
+      },
+      "required": ["id", "userId", "userName", "organizationId", "status", "requestedAt"]
+    }
+  },
+  "auth": {
+    "providers": [
+      "password",
+      "anonymous"
+    ]
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/admins/{adminId}",
+        "definition": {
+          "entityName": "Admin",
+          "schema": {
+            "$ref": "#/backend/entities/Admin"
+          },
+          "description": "Stores administrator profiles.  The existence of a document at this path indicates admin privileges.",
+          "params": [
+            {
+              "name": "adminId",
+              "description": "The unique identifier for the admin user."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}",
+        "definition": {
+          "entityName": "User",
+          "schema": {
+            "$ref": "#/backend/entities/User"
+          },
+          "description": "Stores user profiles. Path-based ownership is enforced using the {userId} parameter.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier for the user."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/organizationRequests/{requestId}",
+        "definition": {
+          "entityName": "OrganizationRequest",
+          "schema": {
+            "$ref": "#/backend/entities/OrganizationRequest"
+          },
+          "description": "Stores user requests to join an organization. Admins can manage these requests.",
+          "params": [
+            {
+              "name": "requestId",
+              "description": "The unique identifier for the join request."
+            }
+          ]
+        }
+      }
+    ],
+    "reasoning": "Given the application requirements, the Firestore structure is designed to manage admin and user data. The structure prioritizes simplicity and direct data access. Since the primary action after admin sign-up involves remaining on the admin page without data movement, the structure focuses on storing admin profiles and user profiles in separate collections, enabling easy management and access control.\n\nTo achieve Authorization Independence (CRITICAL), no data denormalization is needed at this moment because there are no cross-collection dependencies. Admin and user data are isolated within their respective collections, eliminating the need for `get()` calls in security rules to validate authorization based on parent document attributes. The structure uses Structural Segregation by placing admin and user entities into distinct collections, `/admins` and `/users` respectively, providing each collection with a homogeneous security posture. It supports the required QAPs by ensuring simple and secure `list` operations within each collection since there's no mixing of data with different access needs. Access is modeled using Path-Based ownership for user data via `/users/{userId}` and leverages the existence of an admin document in `/admins/{adminId}` for role-based access control."
+  }
+}

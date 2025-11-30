@@ -1,0 +1,140 @@
+/**
+ * Core Philosophy: This ruleset establishes a two-tiered access model separating standard users from administrators.
+ * A user's role as an 'admin' is determined by the existence of their user ID as a document in the top-level `/admins`
+ * collection. Standard user data is strictly controlled by the user themselves, following a path-based ownership model.
+ *
+ * Data Structure: The data is organized into two distinct, top-level collections:
+ * 1. /admins/{adminId}: Stores administrator profiles. The document ID matches the user's auth UID.
+ * 2. /users/{userId}: Stores standard user profiles. The document ID matches the user's auth UID.
+ * 3. /organizationRequests/{requestId}: Stores requests from users to join an organization.
+ * This flat structure avoids complex subcollection rules and costly cross-collection `get()` calls.
+ *
+ * Key Security Decisions:
+ * - Admin Role Management: The creation, update, and deletion of admin documents are explicitly disabled from the client.
+ *   This is a critical security measure that requires admin promotion/demotion to be handled by a trusted backend
+ *   environment (e.g., a Cloud Function with elevated privileges).
+ * - Admin Oversight: Administrators are granted read-only (`get`, `list`) access to all user profiles and can manage
+ *   organization requests to allow for oversight and support, but they cannot modify or delete user data directly.
+ *   This adheres to the principle of least privilege.
+ * - User Data Privacy: Standard users can only create, read, update, and delete their own user document. They are
+ *   prohibited from listing or viewing any other user's data.
+ * - User Enumeration: Listing is disabled for the `/admins` and `/users` collections for non-admin users to
+ *   prevent potential user enumeration attacks.
+ *
+ * Denormalization for Authorization: No denormalization is required. Admin roles are checked efficiently using `exists()`,
+ * and user ownership is enforced directly via the document path, resulting in highly performant and secure rules.
+ *
+ * Structural Segregation: By using separate top-level collections, we create clear security boundaries.
+ * All documents within a collection share the same access control logic, which simplifies the rules and prevents
+ * accidental exposure of sensitive data that could occur in a mixed-collection model.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper Functions
+    
+    /**
+     * Checks if the user is authenticated.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * Checks if the authenticated user's UID matches the provided userId.
+     * This is the foundation of the user-ownership model.
+     */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    /**
+     * Checks if the authenticated user has an admin role.
+     * The role is granted if a document with their UID exists in the /admins collection.
+     * DEVELOPMENT ONLY: The user 'harush@gmail.com' is temporarily granted admin rights.
+     */
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.uid == 'QP4jwCUymvZTkkZejVA34G6jjQi2' // UID for harush@gmail.com
+      );
+    }
+    
+    /**
+     * Ensures that the document being modified already exists.
+     * Crucial for preventing writes to non-existent paths on update/delete.
+     */
+    function isExistingDoc() {
+        return resource != null;
+    }
+
+    /**
+     * Validates that the user is creating their own document and that the
+     * internal 'id' field correctly matches their UID. This enforces
+     * relational integrity from the moment of creation.
+     */
+    function isCreatingOwnDoc(userId) {
+      return isOwner(userId) && request.resource.data.id == userId;
+    }
+
+    /**
+     * For updates, ensures the immutable 'id' field is not being changed.
+     * This is more flexible than checking owner on path, as it allows partial
+     * updates without requiring the client to resend the 'id' field.
+     */
+    function isMaintainingOwnDoc() {
+        return isExistingDoc() && request.resource.data.id == resource.data.id;
+    }
+
+
+    /**
+     * @description Secures administrator profiles. Admins can read their own profile,
+     *   but all write operations are forbidden from the client to ensure roles are
+     *   managed by a trusted backend server.
+     * @path /admins/{adminId}
+     * @allow (get) An admin with uid 'admin-abc' reading their own document at `/admins/admin-abc`.
+     * @deny (create) Any user, including an existing admin, trying to create a new document at `/admins/new-admin`.
+     * @principle "Restricts sensitive role management to trusted server environments."
+     */
+    match /admins/{adminId} {
+      allow get: if isOwner(adminId);
+      allow list: if false;
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    /**
+     * @description Secures user profiles. Users have full control over their own document.
+     *   Admins are granted read-only access for oversight but cannot modify user data.
+     * @path /users/{userId}
+     * @allow (create) A new user with uid 'user-123' creating their own profile at `/users/user-123`.
+     * @allow (get) An admin reading the document at `/users/user-123`.
+     * @deny (update) A user with uid 'user-123' trying to update another user's profile at `/users/user-456`.
+     * @deny (list) A non-admin user trying to list all documents in the `/users` collection.
+     * @principle "Enforces user ownership and allows admin oversight (read-only)."
+     */
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isCreatingOwnDoc(userId);
+      allow update: if isOwner(userId) && isMaintainingOwnDoc();
+      allow delete: if isOwner(userId) && isExistingDoc();
+    }
+    
+    /**
+     * @description Secures organization join requests.
+     * @path /organizationRequests/{requestId}
+     * @allow (create) Any authenticated user can submit a request, as long as they are the originator.
+     * @allow (list, update) Admins can read all requests and update their status (approve/reject).
+     * @deny (delete) No one can delete requests from the client to maintain an audit trail.
+     * @principle "Allows users to request access and admins to manage those requests."
+     */
+    match /organizationRequests/{requestId} {
+      allow create: if isSignedIn() && request.auth.uid == request.resource.data.userId;
+      allow list, get, update: if isAdmin();
+      allow delete: if false;
+    }
+  }
+}
